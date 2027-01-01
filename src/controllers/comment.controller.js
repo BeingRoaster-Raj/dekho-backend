@@ -1,3 +1,4 @@
+import { pages } from "../utils/pageCache.js";
 import mongoose from "mongoose";
 import { Comment } from "../models/comment.model.js";
 import { Video } from "../models/video.model.js";
@@ -58,9 +59,10 @@ const getVideoComments = asyncHandler(async (req, res) => {
     const page = Math.max(parseInt(req.query.page) || 1, 1);
     const limit = Math.min(Math.max(parseInt(req.query.limit) || 10, 1), 50);
 
-    const aggregate = Comment.aggregate([
+    const aggregate = [
         { $match: { video: video._id } },
         { $sort: { createdAt: -1, _id: -1 } },
+        "__PREPAGINATE__",
         {
             $lookup: {
                 from: "users",
@@ -73,14 +75,15 @@ const getVideoComments = asyncHandler(async (req, res) => {
             }
         },
         { $addFields: { owner: { $first: "$owner" } } }
-    ]);
+    ];
 
-    const comments = await Comment.aggregatePaginate(aggregate, {
+    const load = () => Comment.aggregatePaginate(aggregate, {
         page,
         limit,
         customLabels: { docs: "comments", totalDocs: "totalComments" }
     });
 
+    const comments = await pages.read("comments:" + video._id, { page, limit }, load);
     return res
         .status(200)
         .json(new ApiResponse(200, comments, "Comments fetched successfully"));
@@ -97,6 +100,7 @@ const addComment = asyncHandler(async (req, res) => {
         owner: req.user._id
     });
 
+    await pages.invalidate("comments:" + video._id);
     return res
         .status(201)
         .json(new ApiResponse(201, comment, "Comment added successfully"));
@@ -109,6 +113,7 @@ const updateComment = asyncHandler(async (req, res) => {
 
     comment.content = content;
     await comment.save();
+    await pages.invalidate("comments:" + comment.video);
 
     return res
         .status(200)
@@ -120,6 +125,7 @@ const deleteComment = asyncHandler(async (req, res) => {
     const comment = await getOwnedComment(req.params.commentId, req.user._id);
 
     await comment.deleteOne();
+    await pages.invalidate("comments:" + comment.video);
     await Like.deleteMany({ comment: comment._id });
 
     return res

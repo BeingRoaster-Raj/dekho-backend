@@ -236,3 +236,8 @@ Raj Anand
 ## Contributing
 
 Feel free to submit issues and enhancement requests!
+## Optional Redis cache
+
+Set REDIS_URL in the server environment to your Redis connection URL. Use a TLS-enabled rediss:// URL for a remote service. Set REDIS_PREFIX to a distinct name for each database and environment. Restart the API and look for "Redis cache ready". Leave REDIS_URL blank to run without Redis. Never put the connection URL in the frontend.
+
+Published video lists and visible comment pages use a 30-second TTL. Publishing, editing or deleting videos invalidates the video lists. Comment writes invalidate the affected thread. Profile name and avatar changes invalidate both. List view counts and ordering may lag by up to 30 seconds. Owner-only lists, login, tokens and individual video views bypass the cache. Video visibility is rechecked on hits. A failed Redis operation falls back to MongoDB.

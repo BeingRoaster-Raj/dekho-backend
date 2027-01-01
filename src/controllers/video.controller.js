@@ -1,3 +1,4 @@
+import { pages } from "../utils/pageCache.js";
 import fs from "fs";
 import mongoose from "mongoose";
 import { Video } from "../models/video.model.js";
@@ -67,6 +68,7 @@ const publishAVideo = asyncHandler(async (req, res) => {
         owner: req.user._id
     });
 
+    await pages.invalidate("videos");
     return res
         .status(201)
         .json(new ApiResponse(201, video, "Video uploaded successfully"));
@@ -103,9 +105,10 @@ const getAllVideos = asyncHandler(async (req, res) => {
     const sortField = allowedSortFields.includes(sortBy) ? sortBy : "createdAt";
     const sortOrder = sortType === "asc" ? 1 : -1;
 
-    const aggregate = Video.aggregate([
+    const aggregate = [
         { $match: match },
         { $sort: { [sortField]: sortOrder, _id: -1 } },
+        "__PREPAGINATE__",
         {
             $lookup: {
                 from: "users",
@@ -118,14 +121,23 @@ const getAllVideos = asyncHandler(async (req, res) => {
             }
         },
         { $addFields: { owner: { $first: "$owner" } } }
-    ]);
+    ];
 
-    // no "await" above: aggregatePaginate runs the query itself
-    const videos = await Video.aggregatePaginate(aggregate, {
+    // Owner-only lists can include unpublished videos and always bypass Redis.
+    const load = () => Video.aggregatePaginate(aggregate, {
         page,
         limit,
         customLabels: { docs: "videos", totalDocs: "totalVideos" }
     });
+
+    const videos = !match.isPublished ? await load() : await pages.read(
+        "videos", { match, sortField, sortOrder, page, limit }, load,
+        async cached => {
+            // A missed invalidation must never expose a deleted or unpublished video.
+            const ids = cached.videos.map(item => item._id);
+            return !ids.length || await Video.countDocuments({ _id: { $in: ids }, isPublished: true }) === ids.length;
+        }
+    );
 
     return res
         .status(200)
@@ -225,6 +237,7 @@ const updateVideo = asyncHandler(async (req, res) => {
     }
 
     await video.save();
+    await pages.invalidate("videos");
 
     // delete the old thumbnail only after the new one is saved
     if (oldThumbnailId) await deleteFromCloudinary(oldThumbnailId);
@@ -239,6 +252,7 @@ const deleteVideo = asyncHandler(async (req, res) => {
     const video = await getOwnedVideo(req.params.videoId, req.user._id);
 
     await Video.findByIdAndDelete(video._id);
+    await pages.invalidate("videos");
     // remove the video's comments, and all likes on the video and those comments
     const commentIds = await Comment.distinct("_id", { video: video._id });
     await Like.deleteMany({
@@ -271,6 +285,7 @@ const togglePublishStatus = asyncHandler(async (req, res) => {
 
     video.isPublished = !video.isPublished;
     await video.save();
+    await pages.invalidate("videos");
 
     return res
         .status(200)

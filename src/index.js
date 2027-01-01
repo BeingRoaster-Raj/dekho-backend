@@ -1,3 +1,4 @@
+import { connectCache } from "./utils/pageCache.js";
 // require("dotenv").config({path: './env'});  // ye line environment variables ko load karne ke liye hai
 
 
@@ -14,6 +15,7 @@ const PORT = process.env.PORT || 8000
 
 connectDB()
 .then(() => {
+    connectCache();
     app.listen(PORT, () => {
         console.log(`Server is running on port: ${PORT}`);
     })
